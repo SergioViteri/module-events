@@ -16,7 +16,6 @@ $formKey  = $objectManager->get(\Magento\Framework\Data\Form\FormKey::class)->ge
 // Post directly to the configured route_path — going through 'events/' would
 // 301-redirect (Plugin/Router/Base) and the browser would drop the POST body.
 $postUrl    = $block->getUrl($routePath . '/index/carnetAttend', ['b' => $barcode]);
-$attendBase = $block->getUrl($routePath . '/index/attendance');
 // Display the underlying member colour (#RRGGBB), not the CLT-prefixed scan code.
 $colorDisplay = '#' . substr((string) $barcode, 3);
 ?>
@@ -67,12 +66,10 @@ $colorDisplay = '#' . substr((string) $barcode, 3);
                     $when = implode(' · ', $slotLabels);
                     $url  = $row['attendance_url'];
                 } else {
-                    /** @var \Zaca\Events\Api\Data\RegistrationInterface $reg */
-                    $reg  = $row['registration'];
                     $meet = $row['meet'];
                     $title = (string) $meet->getName();
                     $when = $meet->getStartDate() ? (string) __('Hoy a las %1', date('H:i', strtotime($meet->getStartDate()))) : '';
-                    $url  = $attendBase . '?registrationId=' . (int) $reg->getRegistrationId();
+                    $url  = $row['attendance_url'];
                 }
             ?>
                 <a class="pick" href="<?= $escaper->escapeUrl($url) ?>">

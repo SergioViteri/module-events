@@ -11,7 +11,9 @@ namespace Zaca\Events\Controller\Index;
 
 use Zaca\Events\Api\RegistrationRepositoryInterface;
 use Zaca\Events\Api\MeetRepositoryInterface;
+use Zaca\Events\Service\AttendanceCode;
 use Zaca\Events\Service\AttendanceValidator;
+use Zaca\Events\Service\LocationCodeThrottle;
 use Magento\Framework\App\Action\Action;
 use Magento\Framework\App\Action\Context;
 use Magento\Framework\View\Result\PageFactory;
@@ -70,6 +72,16 @@ class Attendance extends Action
     protected $eventsHelper;
 
     /**
+     * @var AttendanceCode
+     */
+    protected $attendanceCode;
+
+    /**
+     * @var LocationCodeThrottle
+     */
+    protected $locationCodeThrottle;
+
+    /**
      * @param Context $context
      * @param RegistrationRepositoryInterface $registrationRepository
      * @param MeetRepositoryInterface $meetRepository
@@ -80,6 +92,8 @@ class Attendance extends Action
      * @param Registry $registry
      * @param CustomerRepositoryInterface $customerRepository
      * @param EventsHelper $eventsHelper
+     * @param AttendanceCode $attendanceCode
+     * @param LocationCodeThrottle $locationCodeThrottle
      */
     public function __construct(
         Context $context,
@@ -91,7 +105,9 @@ class Attendance extends Action
         LoggerInterface $logger,
         Registry $registry,
         CustomerRepositoryInterface $customerRepository,
-        EventsHelper $eventsHelper
+        EventsHelper $eventsHelper,
+        AttendanceCode $attendanceCode,
+        LocationCodeThrottle $locationCodeThrottle
     ) {
         parent::__construct($context);
         $this->registrationRepository = $registrationRepository;
@@ -103,6 +119,8 @@ class Attendance extends Action
         $this->registry = $registry;
         $this->customerRepository = $customerRepository;
         $this->eventsHelper = $eventsHelper;
+        $this->attendanceCode = $attendanceCode;
+        $this->locationCodeThrottle = $locationCodeThrottle;
     }
 
     /**
@@ -113,9 +131,13 @@ class Attendance extends Action
     public function execute()
     {
         $registrationId = (int) $this->getRequest()->getParam('registrationId');
-        
-        if (!$registrationId) {
-            $this->messageManager->addError(__('Invalid registration ID.'));
+        $code = (string) $this->getRequest()->getParam('code');
+
+        // Nothing is loaded until the QR's secret code matches: the id alone is
+        // sequential and used to expose the customer's name, event and store.
+        // QRs issued before the code existed land here too.
+        if (!$this->attendanceCode->isValid($registrationId, $code)) {
+            $this->messageManager->addErrorMessage(__('Este QR de asistencia no es válido. Pide al cliente que abra su QR actualizado en su cuenta o escanea su carné.'));
             $resultRedirect = $this->resultRedirectFactory->create();
             return $resultRedirect->setPath($this->eventsHelper->getRoutePath());
         }
@@ -142,22 +164,13 @@ class Attendance extends Action
                 throw new NoSuchEntityException(__('Meet not found.'));
             }
             
-            // Load customer data
-            $customerName = '';
-            try {
-                $customer = $this->customerRepository->getById($registration->getCustomerId());
-                $customerName = trim($customer->getFirstname() . ' ' . $customer->getLastname());
-            } catch (\Exception $e) {
-                $this->logger->error('[Attendance] Error loading customer: ' . $e->getMessage());
-            }
-            
             // Check if this is a POST request (location code submission or attendance check)
             if ($this->getRequest()->isPost()) {
-                return $this->processPostRequest($registration, $meet, $customerName);
+                return $this->processPostRequest($registration, $meet);
             }
 
             // GET request - show form or result
-            return $this->processGetRequest($registration, $meet, $customerName);
+            return $this->processGetRequest($registration, $meet);
             
         } catch (NoSuchEntityException $e) {
             $this->logger->error('[Attendance] NoSuchEntityException: ' . $e->getMessage());
@@ -179,10 +192,9 @@ class Attendance extends Action
      *
      * @param \Zaca\Events\Api\Data\RegistrationInterface $registration
      * @param \Zaca\Events\Api\Data\MeetInterface $meet
-     * @param string $customerName
      * @return \Magento\Framework\View\Result\Page
      */
-    protected function processGetRequest($registration, $meet, $customerName = '')
+    protected function processGetRequest($registration, $meet)
     {
         $resultPage = $this->resultPageFactory->create();
         $resultPage->getConfig()->getTitle()->set(__('Attendance Check'));
@@ -232,8 +244,20 @@ class Attendance extends Action
             $this->session->unsetData('zaca_events_attendance_validated');
         }
 
+        // The customer's name is only loaded once the store code is validated
+        $customerName = '';
+        if ($hasLocationCode) {
+            try {
+                $customer = $this->customerRepository->getById($registration->getCustomerId());
+                $customerName = trim($customer->getFirstname() . ' ' . $customer->getLastname());
+            } catch (\Exception $e) {
+                $this->logger->error('[Attendance] Error loading customer: ' . $e->getMessage());
+            }
+        }
+
         // Pass data to template via registry
         $this->registry->register('current_registration', $registration);
+        $this->registry->register('attendance_code', $this->attendanceCode->forRegistrationId((int) $registration->getRegistrationId()));
         $this->registry->register('current_meet', $meet);
         $this->registry->register('customer_name', $customerName);
         $this->registry->register('has_location_code', $hasLocationCode);
@@ -247,18 +271,20 @@ class Attendance extends Action
      *
      * @param \Zaca\Events\Api\Data\RegistrationInterface $registration
      * @param \Zaca\Events\Api\Data\MeetInterface $meet
-     * @param string $customerName
      * @return \Magento\Framework\Controller\Result\Redirect
      */
-    protected function processPostRequest($registration, $meet, $customerName = '')
+    protected function processPostRequest($registration, $meet)
     {
         $locationCode = $this->getRequest()->getParam('location_code');
 
         $meetLocationId = $meet->getLocationId();
         
         // If location code is submitted, validate and store in session
-        if ($locationCode) {
+        if ($locationCode && $this->locationCodeThrottle->isLocked()) {
+            $this->messageManager->addErrorMessage(__('Demasiados intentos con un código de tienda incorrecto. Espera unos minutos y vuelve a probar.'));
+        } elseif ($locationCode) {
             if ($this->attendanceValidator->validateLocationCode($locationCode, $meetLocationId)) {
+                $this->locationCodeThrottle->clear();
                 // Start session if not already started
                 if (!$this->session->isSessionExists()) {
                     $this->session->start();
@@ -268,6 +294,7 @@ class Attendance extends Action
                 $this->session->setData('zaca_events_location_code', $locationCode);
                 $this->messageManager->addSuccess(__('Location code validated successfully.'));
             } else {
+                $this->locationCodeThrottle->registerFailure();
                 $this->messageManager->addError(__('Invalid location code.'));
             }
         }
@@ -292,7 +319,10 @@ class Attendance extends Action
 
         $resultRedirect = $this->resultRedirectFactory->create();
         $routePath = $this->eventsHelper->getRoutePath();
-        return $resultRedirect->setPath($routePath . '/index/attendance', ['registrationId' => $registration->getRegistrationId()]);
+        return $resultRedirect->setPath($routePath . '/index/attendance', [
+            'registrationId' => $registration->getRegistrationId(),
+            'code' => $this->attendanceCode->forRegistrationId((int) $registration->getRegistrationId()),
+        ]);
     }
 
     /**

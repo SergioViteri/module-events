@@ -21,6 +21,7 @@ use Magento\Framework\Controller\Result\RawFactory;
 use Psr\Log\LoggerInterface;
 use Magento\Framework\UrlInterface;
 use Zaca\Events\Helper\Data as EventsHelper;
+use Zaca\Events\Service\AttendanceCode;
 
 class QrCode extends Action
 {
@@ -60,6 +61,11 @@ class QrCode extends Action
     protected $eventsHelper;
 
     /**
+     * @var AttendanceCode
+     */
+    protected $attendanceCode;
+
+    /**
      * @param Context $context
      * @param ScopeConfigInterface $scopeConfig
      * @param RegistrationRepositoryInterface $registrationRepository
@@ -68,6 +74,7 @@ class QrCode extends Action
      * @param LoggerInterface $logger
      * @param UrlInterface $urlBuilder
      * @param EventsHelper $eventsHelper
+     * @param AttendanceCode $attendanceCode
      */
     public function __construct(
         Context $context,
@@ -77,7 +84,8 @@ class QrCode extends Action
         RawFactory $resultRawFactory,
         LoggerInterface $logger,
         UrlInterface $urlBuilder,
-        EventsHelper $eventsHelper
+        EventsHelper $eventsHelper,
+        AttendanceCode $attendanceCode
     ) {
         parent::__construct($context);
         $this->scopeConfig = $scopeConfig;
@@ -87,6 +95,7 @@ class QrCode extends Action
         $this->logger = $logger;
         $this->urlBuilder = $urlBuilder;
         $this->eventsHelper = $eventsHelper;
+        $this->attendanceCode = $attendanceCode;
     }
 
     /**
@@ -108,8 +117,10 @@ class QrCode extends Action
         }
 
         $registrationId = (int) $this->getRequest()->getParam('registrationId');
-        
-        if (!$registrationId) {
+        $code = (string) $this->getRequest()->getParam('code');
+
+        // The QR carries the secret code, so serving it for a bare id would leak it
+        if (!$this->attendanceCode->isValid($registrationId, $code)) {
             $resultRedirect = $this->resultRedirectFactory->create();
             return $resultRedirect->setPath($this->eventsHelper->getRoutePath());
         }
@@ -125,7 +136,10 @@ class QrCode extends Action
             $routePath = $this->eventsHelper->getRoutePath();
             $attendanceUrl = $this->urlBuilder->getUrl(
                 $routePath . '/index/attendance',
-                ['registrationId' => $registration->getRegistrationId()],
+                [
+                    'registrationId' => $registration->getRegistrationId(),
+                    'code' => $this->attendanceCode->forRegistrationId((int) $registration->getRegistrationId()),
+                ],
                 ['_secure' => true]
             );
 

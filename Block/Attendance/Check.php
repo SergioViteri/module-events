@@ -134,7 +134,10 @@ class Check extends Template
             return '';
         }
         $routePath = $this->eventsHelper->getRoutePath();
-        return $this->getUrl($routePath . '/index/attendance', ['registrationId' => $registration->getRegistrationId()]);
+        return $this->getUrl($routePath . '/index/attendance', [
+            'registrationId' => $registration->getRegistrationId(),
+            'code' => (string) $this->registry->registry('attendance_code'),
+        ]);
     }
 
     /**

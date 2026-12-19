@@ -24,10 +24,12 @@ width: unset;
                     <td><strong><?= $block->escapeHtml(__('Registration ID:')) ?></strong></td>
                     <td><?= $block->escapeHtml($registration->getRegistrationId()) ?></td>
                 </tr>
+                <?php if ($hasLocationCode): ?>
                 <tr>
                     <td><strong><?= $block->escapeHtml(__('Customer:')) ?></strong></td>
                     <td><?= $block->escapeHtml($block->getCustomerName() ?: __('N/A')) ?></td>
                 </tr>
+                <?php endif; ?>
                 <tr>
                     <td><strong><?= $block->escapeHtml(__('Event:')) ?></strong></td>
                     <td><?= $block->escapeHtml($meet->getName()) ?></td>

@@ -14,7 +14,9 @@
  *
  * Si no hay location_id en sesión, primero pide el código de tienda (se
  * valida contra cualquier location existente, no contra un meet concreto, ya
- * que aún no sabemos a qué meet va el cliente).
+ * que aún no sabemos a qué meet va el cliente). Hasta entonces no se busca al
+ * cliente ni se enseña su nombre: el carnet es CLT + 6 hex y se puede recorrer.
+ * Los intentos fallidos del código de tienda están limitados por IP.
  */
 namespace Zaca\Events\Controller\Index;
 
@@ -29,7 +31,9 @@ use Magento\Framework\Session\SessionManager;
 use Magento\Framework\View\Result\PageFactory;
 use Psr\Log\LoggerInterface;
 use Zaca\Events\Helper\Data as EventsHelper;
+use Zaca\Events\Service\AttendanceCode;
 use Zaca\Events\Service\AttendanceValidator;
+use Zaca\Events\Service\LocationCodeThrottle;
 
 /**
  * CSRF: this endpoint is only meaningful when used by store staff at a store,
@@ -48,6 +52,8 @@ class CarnetAttend extends Action implements CsrfAwareActionInterface
     private $eventsHelper;
     private $attendanceValidator;
     private $resource;
+    private $attendanceCode;
+    private $locationCodeThrottle;
 
     public function __construct(
         Context $context,
@@ -57,7 +63,9 @@ class CarnetAttend extends Action implements CsrfAwareActionInterface
         LoggerInterface $logger,
         EventsHelper $eventsHelper,
         AttendanceValidator $attendanceValidator,
-        ResourceConnection $resource
+        ResourceConnection $resource,
+        AttendanceCode $attendanceCode,
+        LocationCodeThrottle $locationCodeThrottle
     ) {
         parent::__construct($context);
         $this->resultPageFactory = $resultPageFactory;
@@ -67,6 +75,8 @@ class CarnetAttend extends Action implements CsrfAwareActionInterface
         $this->eventsHelper = $eventsHelper;
         $this->attendanceValidator = $attendanceValidator;
         $this->resource = $resource;
+        $this->attendanceCode = $attendanceCode;
+        $this->locationCodeThrottle = $locationCodeThrottle;
     }
 
     public function execute()
@@ -84,13 +94,17 @@ class CarnetAttend extends Action implements CsrfAwareActionInterface
         // Step 1: location code in session, or accept it via POST.
         if ($this->getRequest()->isPost()) {
             $locationCode = (string) $this->getRequest()->getParam('location_code', '');
-            if ($locationCode !== '') {
+            if ($locationCode !== '' && $this->locationCodeThrottle->isLocked()) {
+                $this->messageManager->addErrorMessage(__('Demasiados intentos con un código de tienda incorrecto. Espera unos minutos y vuelve a probar.'));
+            } elseif ($locationCode !== '') {
                 $locId = $this->attendanceValidator->findLocationIdByCode($locationCode);
                 if ($locId) {
+                    $this->locationCodeThrottle->clear();
                     $this->session->setData('zaca_events_location_id', $locId);
                     $this->session->setData('zaca_events_location_code', $locationCode);
                     $this->messageManager->addSuccessMessage(__('Tienda validada.'));
                 } else {
+                    $this->locationCodeThrottle->registerFailure();
                     $this->messageManager->addErrorMessage(__('Código de tienda no válido.'));
                 }
             }
@@ -102,6 +116,16 @@ class CarnetAttend extends Action implements CsrfAwareActionInterface
 
         $locationId = (int) $this->session->getData('zaca_events_location_id');
 
+        // Need a tienda set. Render the "ask for code" view scoped to the carnet flow,
+        // without looking the customer up yet.
+        if (!$locationId) {
+            $this->registry->register('carnet_barcode', $barcode);
+            $this->registry->register('carnet_state', 'awaiting_location');
+            $page = $this->resultPageFactory->create();
+            $page->getConfig()->getTitle()->set(__('Confirmar asistencia · Carnet'));
+            return $page;
+        }
+
         $customerId = $this->findCustomerIdByBarcode($barcode);
         if (!$customerId) {
             $this->messageManager->addErrorMessage(__('No se encuentra ningún cliente con ese carnet.'));
@@ -110,23 +134,22 @@ class CarnetAttend extends Action implements CsrfAwareActionInterface
 
         $customerName = $this->fetchCustomerName($customerId);
 
-        // Need a tienda set. Render the "ask for code" view scoped to the carnet flow.
-        if (!$locationId) {
-            $this->registry->register('carnet_barcode', $barcode);
-            $this->registry->register('carnet_customer_id', $customerId);
-            $this->registry->register('carnet_customer_name', $customerName);
-            $this->registry->register('carnet_state', 'awaiting_location');
-            $page = $this->resultPageFactory->create();
-            $page->getConfig()->getTitle()->set(__('Confirmar asistencia · Carnet'));
-            return $page;
-        }
-
         $today = new \DateTime();
         $matches = $this->attendanceValidator->findRegistrationsForCustomerTodayAtLocation(
             $customerId,
             $locationId,
             $today
         );
+        foreach ($matches as $i => $row) {
+            $registrationId = (int) $row['registration']->getRegistrationId();
+            $matches[$i]['attendance_url'] = $this->_url->getUrl(
+                $this->eventsHelper->getRoutePath() . '/index/attendance',
+                [
+                    'registrationId' => $registrationId,
+                    'code' => $this->attendanceCode->forRegistrationId($registrationId),
+                ]
+            );
+        }
 
         if ($this->eventsHelper->isLudotecaEnabled()) {
             $bookings = $this->attendanceValidator->findLudotecaBookingsForCustomerTodayAtLocation(
@@ -159,14 +182,7 @@ class CarnetAttend extends Action implements CsrfAwareActionInterface
 
         if (count($matches) === 1) {
             // Single hit: hand off to the canonical attendance flow.
-            if (isset($matches[0]['booking'])) {
-                return $this->resultRedirectFactory->create()->setUrl($matches[0]['attendance_url']);
-            }
-            $registration = $matches[0]['registration'];
-            return $this->resultRedirectFactory->create()->setPath(
-                $this->eventsHelper->getRoutePath() . '/index/attendance',
-                ['registrationId' => $registration->getRegistrationId()]
-            );
+            return $this->resultRedirectFactory->create()->setUrl($matches[0]['attendance_url']);
         }
 
         // Multiple: render picker.
