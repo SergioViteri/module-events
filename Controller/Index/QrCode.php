@@ -117,7 +117,8 @@ class QrCode extends Action
         }
 
         $registrationId = (int) $this->getRequest()->getParam('registrationId');
-        $code = (string) $this->getRequest()->getParam('code');
+        $code = $this->getRequest()->getParam('code');
+        $code = is_string($code) ? $code : '';
 
         // The QR carries the secret code, so serving it for a bare id would leak it
         if (!$this->attendanceCode->isValid($registrationId, $code)) {

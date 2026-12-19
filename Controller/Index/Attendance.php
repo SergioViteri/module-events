@@ -131,7 +131,8 @@ class Attendance extends Action
     public function execute()
     {
         $registrationId = (int) $this->getRequest()->getParam('registrationId');
-        $code = (string) $this->getRequest()->getParam('code');
+        $code = $this->getRequest()->getParam('code');
+        $code = is_string($code) ? $code : '';
 
         // Nothing is loaded until the QR's secret code matches: the id alone is
         // sequential and used to expose the customer's name, event and store.
