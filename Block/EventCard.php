@@ -17,6 +17,7 @@ use Zaca\Events\Api\EventTypeRepositoryInterface;
 use Zaca\Events\Api\ThemeRepositoryInterface;
 use Zaca\Events\Helper\Calendar;
 use Zaca\Events\Helper\Data as EventsHelper;
+use Zaca\Events\Service\AttendanceCode;
 use Zaca\Events\Api\Data\RegistrationInterface;
 use Magento\Customer\Model\Session;
 use Magento\Framework\Api\SearchCriteriaBuilderFactory;
@@ -88,6 +89,11 @@ class EventCard extends Template
     protected $eventsHelper;
 
     /**
+     * @var AttendanceCode
+     */
+    protected $attendanceCode;
+
+    /**
      * @param Context $context
      * @param LocationFactory $locationFactory
      * @param RegistrationRepositoryInterface $registrationRepository
@@ -100,6 +106,7 @@ class EventCard extends Template
      * @param StoreManagerInterface $storeManager
      * @param TimezoneInterface $timezone
      * @param EventsHelper $eventsHelper
+     * @param AttendanceCode $attendanceCode
      * @param array $data
      */
     public function __construct(
@@ -115,6 +122,7 @@ class EventCard extends Template
         StoreManagerInterface $storeManager,
         TimezoneInterface $timezone,
         EventsHelper $eventsHelper,
+        AttendanceCode $attendanceCode,
         array $data = []
     ) {
         parent::__construct($context, $data);
@@ -129,6 +137,7 @@ class EventCard extends Template
         $this->storeManager = $storeManager;
         $this->timezone = $timezone;
         $this->eventsHelper = $eventsHelper;
+        $this->attendanceCode = $attendanceCode;
     }
 
     /**
@@ -380,7 +389,13 @@ class EventCard extends Template
         }
         return $this->getUrl(
             $this->eventsHelper->getRoutePath() . '/index/qrcode',
-            ['_query' => ['registrationId' => $registration->getRegistrationId()], '_secure' => true]
+            [
+                '_query' => [
+                    'registrationId' => $registration->getRegistrationId(),
+                    'code' => $this->attendanceCode->forRegistrationId((int) $registration->getRegistrationId()),
+                ],
+                '_secure' => true,
+            ]
         );
     }
 

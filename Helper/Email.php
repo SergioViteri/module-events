@@ -12,6 +12,7 @@ namespace Zaca\Events\Helper;
 use Zaca\Events\Api\Data\RegistrationInterface;
 use Zaca\Events\Api\Data\MeetInterface;
 use Zaca\Events\Api\MeetRepositoryInterface;
+use Zaca\Events\Service\AttendanceCode;
 use Zaca\Events\Service\QrCodeGenerator;
 use Zaca\Events\Model\LocationFactory;
 use Zaca\Events\Helper\Calendar;
@@ -102,6 +103,11 @@ class Email extends AbstractHelper
     protected $eventsHelper;
 
     /**
+     * @var AttendanceCode
+     */
+    protected $attendanceCode;
+
+    /**
      * @param Context $context
      * @param StateInterface $inlineTranslation
      * @param Escaper $escaper
@@ -116,6 +122,7 @@ class Email extends AbstractHelper
      * @param State $appState
      * @param TimezoneInterface $timezone
      * @param EventsHelper $eventsHelper
+     * @param AttendanceCode $attendanceCode
      */
     public function __construct(
         Context $context,
@@ -131,7 +138,8 @@ class Email extends AbstractHelper
         Calendar $calendarHelper,
         State $appState,
         TimezoneInterface $timezone,
-        EventsHelper $eventsHelper
+        EventsHelper $eventsHelper,
+        AttendanceCode $attendanceCode
     ) {
         parent::__construct($context);
         $this->inlineTranslation = $inlineTranslation;
@@ -249,7 +257,10 @@ class Email extends AbstractHelper
                     $routePath = $this->eventsHelper->getRoutePath();
                     $qrCodeUrl = $this->urlBuilder->getUrl(
                         $routePath . '/index/qrcode',
-                        ['registrationId' => $registration->getRegistrationId()],
+                        [
+                            'registrationId' => $registration->getRegistrationId(),
+                            'code' => $this->attendanceCode->forRegistrationId((int) $registration->getRegistrationId()),
+                        ],
                         ['_secure' => true]
                     );
                     $this->logger->info('[Events Email] QR code URL generated: ' . $qrCodeUrl);
@@ -559,7 +570,10 @@ class Email extends AbstractHelper
                 // Generate QR code image URL (served by controller)
                 $qrCodeUrl = $this->urlBuilder->getUrl(
                     'events/index/qrcode',
-                    ['registrationId' => $registration->getRegistrationId()],
+                    [
+                        'registrationId' => $registration->getRegistrationId(),
+                        'code' => $this->attendanceCode->forRegistrationId((int) $registration->getRegistrationId()),
+                    ],
                     ['_secure' => true]
                 );
                 $this->logger->info('[Events Email] QR code URL generated: ' . $qrCodeUrl);
